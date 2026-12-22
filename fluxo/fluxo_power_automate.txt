@@ -1,0 +1,256 @@
+Main:
+/# Pipeline de abertura de pastas — executar nesta ordem:
+1. Gerar_CSV          -> gera o SAIDA.csv (insumo dos próximos)
+2. Navegador          -> abre Chrome e faz login (sessão usada por 3 e 4)
+3. Consulta_Dados_Portal -> captura Valor/Ação/UF  -> capturas_portal.txt
+4. Conciliacao        -> define SIM/NÃO            -> conciliacao_portal.txt
+5. Classificar        -> cruza os .txt e gera classificar_detalhado.txt#/
+# ── Configuração (preencha antes de rodar) ──────────────────────────
+SET PastaBase TO $'''C:\\Automacao\\AberturaPastas'''
+SET UrlLogin TO $'''https://portal-juridico.banco-exemplo.com.br/login'''
+SET UrlConciliacao TO $'''https://portal-juridico.banco-exemplo.com.br/juridico?app=conciliacao'''
+SET UsuarioPortal TO $'''SEU_USUARIO'''
+# No fluxo real a senha fica numa variável marcada como sensível (texto criptografado)
+SET SenhaPortal TO $'''COLOQUE_A_SENHA_AQUI'''
+SET EmailRemetente TO $'''automacao@empresa-exemplo.com.br'''
+SET EmailDestinatarios TO $'''equipe@empresa-exemplo.com.br'''
+
+CALL Gerar_CSV
+CALL Navegador
+CALL Consulta_Dados_Portal
+CALL Conciliacao
+CALL Classificar
+CALL Outlook
+
+
+Gerar_CSV:
+
+SET ArquivoEncontrado TO $'''False'''
+DateTime.GetCurrentDateTime.Local DateTimeFormat: DateTime.DateTimeFormat.DateAndTime CurrentDateTime=> CurrentDateTime
+Text.ConvertDateTimeToText.FromCustomDateTime DateTime: CurrentDateTime CustomFormat: $'''dd/MM/yyyy''' Result=> DataHojeTexto
+Folder.GetFiles Folder: $'''%PastaBase%\\Arquivo enviado pelo banco''' FileFilter: $'''*.xlsx''' IncludeSubfolders: False FailOnAccessDenied: True SortBy1: Folder.SortBy.NoSort SortDescending1: False SortBy2: Folder.SortBy.NoSort SortDescending2: False SortBy3: Folder.SortBy.NoSort SortDescending3: False Files=> Files
+LOOP FOREACH CurrentItem IN Files
+    Text.ConvertDateTimeToText.FromCustomDateTime DateTime: CurrentItem.LastModified CustomFormat: $'''dd/MM/yyyy''' Result=> FormattedDateTime
+    IF FormattedDateTime = DataHojeTexto THEN
+        SET ArquivoEncontrado TO $'''True'''
+    END
+END
+IF ArquivoEncontrado = $'''True''' THEN
+    # Executa o arquivo python para gerar o arquivo .csv baseado no arquivo compartilhado pelo banco
+    System.RunApplication.RunApplicationAndWaitToComplete ApplicationPath: $'''%PastaBase%\\Automação\\gerar_csv.exe''' WindowStyle: System.ProcessWindowStyle.Normal Timeout: 0
+ELSE
+    Outlook.Launch Instance=> OutlookInstance
+    Outlook.SendEmailThroughOutlook.SendEmail Instance: OutlookInstance Account: EmailRemetente SendTo: EmailDestinatarios CC: EmailRemetente Subject: $'''Automação - Arquivo para abertura de pastas gerado''' Body: $'''Não foi encontrado o arquivo incluído hoje na pasta
+%PastaBase%\\Arquivo enviado pelo banco
+Sendo assim a automação não iniciou.''' IsBodyHtml: False IsDraft: False
+    WAIT 30
+    Outlook.Close Instance: OutlookInstance
+    EXIT Code: 0
+END
+
+Navegador:
+
+# Antes de abrir o navegador, encerra o Zoom (se estiver aberto) e qualquer Chrome em execução
+IF (System.IfProcess.ProcessIsRunning ProcessName: $'''Zoom''') THEN
+    System.TerminateProcess.TerminateProcessByName ProcessName: $'''Zoom'''
+END
+System.TerminateProcess.TerminateProcessByName ProcessName: $'''chrome'''
+WebAutomation.LaunchChrome.LaunchChrome Url: UrlLogin WindowState: WebAutomation.BrowserWindowState.Maximized ClearCache: False ClearCookies: False WaitForPageToLoadTimeout: 60 Timeout: 60 PiPUserDataFolderMode: WebAutomation.PiPUserDataFolderModeEnum.AutomaticProfile TargetDesktop: $'''{\"DisplayName\":\"Computador local\",\"Route\":{\"ServerType\":\"Local\",\"ServerAddress\":\"\"},\"DesktopType\":\"local\"}''' BrowserInstance=> Browser
+/# Leitura necessária do usuário, caso apareça a opção de validar se é humano realizar o clique manual
+#/
+DISABLE Display.ShowMessageDialog.ShowMessage Title: $'''Ação Necessária''' Message: $'''Caso apareça clique na verificação\"Confirme que é humano\" na janela do navegador. Clique em OK para o robô continuar.''' Icon: Display.Icon.None Buttons: Display.Buttons.OK DefaultButton: Display.DefaultButton.Button1 IsTopMost: True
+/# Aguarda aparecer o campo de usuário na tela para depois preencher
+#/
+WAIT (WebAutomation.WaitForWebPageContent.WebPageToContainElement BrowserInstance: Browser Control: appmask['Web Page \'h ... aApp#login\'']['Input text \'callback_0\''])
+WebAutomation.PopulateTextField.PopulateTextField BrowserInstance: Browser Control: appmask['Web Page \'h ... onsultaApp\'']['Input text \'callback_0\''] Text: UsuarioPortal Mode: WebAutomation.PopulateTextMode.Replace EmulateTyping: True UnfocusAfterPopulate: False WaitForPageToLoadTimeout: 60
+WAIT 3
+/# Clique em Autenticar Login
+#/
+WebAutomation.PressButton.PressButton BrowserInstance: Browser Control: appmask['Web Page \'h ... aApp#login\'']['Input submit \'AUTENTICAR\' 2'] WaitForPageToLoadTimeout: 60
+/# Aguarda aparecer o campo de senha na tela para depois preencher
+#/
+WAIT (WebAutomation.WaitForWebPageContent.WebPageToContainElement BrowserInstance: Browser Control: appmask['Web Page \'h ... aApp#login\'']['Input password \'callback_2\''])
+WebAutomation.PopulateTextField.PopulateTextField BrowserInstance: Browser Control: appmask['Web Page \'h ... aApp#login\'']['Input password \'callback_2\''] Text: SenhaPortal Mode: WebAutomation.PopulateTextMode.Replace EmulateTyping: True UnfocusAfterPopulate: False WaitForPageToLoadTimeout: 60
+/# Clique em Autenticar Senha
+
+ #/
+WebAutomation.PressButton.PressButton BrowserInstance: Browser Control: appmask['Web Page \'h ... aApp#login\'']['Input submit \'AUTENTICAR\' 2'] WaitForPageToLoadTimeout: 60
+WAIT 2
+
+# [ControlRepository] removido: seletores capturados das telas do portal (contêm dados de clientes)
+
+Consulta_Dados_Portal:
+
+# Faz a leitura do arquivo CSV
+File.ReadFromCSVFile.ReadCSV CSVFile: $'''%PastaBase%\\IMPORTACAO_PASTAS_SAIDA.csv''' Encoding: File.CSVEncoding.SystemDefault TrimFields: True FirstLineContainsColumnNames: True ColumnsSeparator: File.CSVColumnsSeparator.Semicolon CSVTable=> DadosSaida
+# Esvazia o arquivo capturas_portal.txt
+File.WriteText File: $'''%PastaBase%\\Automação\\capturas_portal.txt''' AppendNewLine: True IfFileExists: File.IfFileExists.Overwrite Encoding: File.FileEncoding.Unicode
+# Para cada processo extraído do campo Fatura Título da planilha, digita o número do processo e clica em Buscar e depois clica no botão detalhar entrar na página do processo
+LOOP FOREACH ItemAtual IN DadosSaida
+    # Cria a variável vazia para UF
+    SET UF TO $'''%''%'''
+    WebAutomation.PopulateTextField.PopulateTextFieldUsePhysicalKeyboard BrowserInstance: Browser Control: appmask['Web Page \'h ... oProcesso=\'']['Input text \'anoProcesso\''] Text: ItemAtual[5] Mode: WebAutomation.PopulateTextMode.Replace UnfocusAfterPopulate: True WaitForPageToLoadTimeout: 60
+    WebAutomation.PressButton.PressButton BrowserInstance: Browser Control: appmask['Web Page \'h ... oProcesso=\'']['Input button \'Buscar\''] WaitForPageToLoadTimeout: 60
+    WAIT (WebAutomation.WaitForWebPageContent.WebPageToContainElement BrowserInstance: Browser Control: appmask['Web Page \'h ... oProcesso=\'']['Idiomatic text 3']) FOR 10
+    WebAutomation.Click.Click BrowserInstance: Browser Control: appmask['Web Page \'h ... oProcesso=\'']['Idiomatic text 2'] ClickType: WebAutomation.ClickType.LeftClick MouseClick: True WaitForPageToLoadTimeout: 60 MousePositionRelativeToElement: WebAutomation.RectangleEdgePoint.MiddleCenter OffsetX: 0 OffsetY: 0
+    # Captura o valor da causa quando aparecer
+    IF (WebAutomation.IfWebPageContains.WebPageContainsElement BrowserInstance: Browser Control: appmask['Web Page \'h ... oProcesso=\' 2']['Span \'Valor da Causa\' 2']) THEN
+        WebAutomation.GetDetailsOfElement BrowserInstance: Browser Control: appmask['Web Page \'h ... oProcesso=\' 2']['Span \'Valor da Causa\' 2'] AttributeName: $'''data-desc''' AttributeValue=> ValorDaCausa
+            ON ERROR RetrieveAttributeError
+                SET ValorDaCausa TO $'''\'\''''
+            ON ERROR
+
+            END
+    END
+    # Captura a ação quando aparecer
+    IF (WebAutomation.IfWebPageContains.WebPageContainsElement BrowserInstance: Browser Control: appmask['Web Page \'h ... oProcesso=\'']['Span \'Monitoria\'']) THEN
+        WebAutomation.GetDetailsOfElement BrowserInstance: Browser Control: appmask['Web Page \'h ... oProcesso=\'']['Span \'Monitoria\''] AttributeName: $'''data-desc''' AttributeValue=> Ação
+            ON ERROR RetrieveAttributeError
+                SET Ação TO $'''\'\''''
+            END
+    END
+    # Captura a UF se ela aparecer
+    IF (WebAutomation.IfWebPageContains.WebPageContainsElement BrowserInstance: Browser Control: appmask['Web Page \'h ... oProcesso=\' 3']['Span \'UF\'']) THEN
+        WebAutomation.GetDetailsOfElement BrowserInstance: Browser Control: appmask['Web Page \'h ... oProcesso=\' 2']['Span \'UF\' 2'] AttributeName: $'''data-desc''' AttributeValue=> UF
+            ON ERROR RetrieveAttributeError
+                SET UF TO $'''%''%'''
+                THROW ERROR
+            ON ERROR
+
+            END
+    END
+    # Gravar todos os campos capturados no arquivo capturas_portal
+    File.WriteText File: $'''%PastaBase%\\Automação\\capturas_portal.txt''' TextToWrite: $'''%ItemAtual[5]%;%ValorDaCausa%;%Ação%;%UF%''' AppendNewLine: True IfFileExists: File.IfFileExists.Append Encoding: File.FileEncoding.Unicode
+END
+
+# [ControlRepository] removido: seletores capturados das telas do portal (contêm dados de clientes)
+
+Conciliacao:
+
+
+FUNCTION Conciliacao GLOBAL
+    # Leitura do arquivo csv de saída
+    File.ReadFromCSVFile.ReadCSV CSVFile: $'''%PastaBase%\\IMPORTACAO_PASTAS_SAIDA.csv''' Encoding: File.CSVEncoding.SystemDefault TrimFields: True FirstLineContainsColumnNames: True ColumnsSeparator: File.CSVColumnsSeparator.Semicolon CSVTable=> DadosSaida
+    # Limpa o arquivo txt conciliação_portal
+    File.WriteText File: $'''%PastaBase%\\Automação\\conciliacao_portal.txt''' AppendNewLine: False IfFileExists: File.IfFileExists.Overwrite Encoding: File.FileEncoding.UTF8NoBOM
+    # Para cada item da planilha acessa a página de conciliação da pessoa
+    LOOP FOREACH ItemAtual IN DadosSaida
+        SET CpfCnpj TO ItemAtual[2]
+        SET TemConciliacao TO $'''\"\"'''
+        IF NotContains(CpfCnpj, $'''E+''', False) THEN
+            /# Acessa a página de conciliação
+
+#/
+            WebAutomation.GoToWebPage.GoToWebPage BrowserInstance: Browser Url: UrlConciliacao WaitForPageToLoadTimeout: 60
+            /# Aguarda o botão da pesquisa aparecer na tela
+
+#/
+            LABEL Pesquisar
+            WAIT (WebAutomation.WaitForWebPageContent.WebPageToContainElement BrowserInstance: Browser Control: appmask['Web Page \'h ... app=conciliacao\'']['Idiomatic text']) FOR 30
+            /# Clique no link de pesquisa
+
+#/
+            WebAutomation.Click.Click BrowserInstance: Browser Control: appmask['Web Page \'h ... app=conciliacao\'']['Idiomatic text'] ClickType: WebAutomation.ClickType.LeftClick MouseClick: True WaitForPageToLoadTimeout: 60 MousePositionRelativeToElement: WebAutomation.RectangleEdgePoint.MiddleCenter OffsetX: 0 OffsetY: 0
+            WAIT 2
+            /# Sequência completa em JS para mudar o tipo de pesquisa para CPF/CNPJ
+#/
+            WebAutomation.ExecuteJavascript BrowserInstance: Browser Javascript: $'''function ExecuteScript() {
+    var iframe = document.getElementById(\'WIDGET_ID_1\');
+    var doc = iframe.contentWindow.document;
+    var sel = doc.querySelector(\'form[name=\"formPessoa\"] select[data-select]\');
+    
+    // acha a opção \"CPF ou CNPJ\" pelo texto e marca ela
+    for (var i = 0; i < sel.options.length; i++) {
+        if (sel.options[i].text.indexOf(\'CPF\') !== -1) {
+            sel.value = sel.options[i].value;
+            break;
+        }
+    }
+    
+    // dispara o evento pro Angular/Chosen perceberem a mudança
+    var evt = new Event(\'change\', { bubbles: true });
+    sel.dispatchEvent(evt);
+    
+    // se o Chosen usar jQuery, força ele a atualizar também
+    if (iframe.contentWindow.jQuery) {
+        iframe.contentWindow.jQuery(sel).trigger(\'chosen:updated\');
+    }
+}''' Result=> Result
+            /# Definir se é CPF ou CNPJ pelo tamanho
+
+#/
+            IF CpfCnpj <> $'''SEMCPFCNPJ''' THEN
+                IF CpfCnpj.Length = 14 THEN
+                    WebAutomation.ExecuteJavascript BrowserInstance: Browser Javascript: $'''function ExecuteScript() {
+    var iframe = document.getElementById(\'WIDGET_ID_1\');
+    var doc = iframe.contentWindow.document;
+    var radio = doc.querySelector(\'input[type=\"radio\"][value=\"CNPJ\"]\');
+    radio.click();
+    
+    var evt = new Event(\'change\', { bubbles: true });
+    radio.dispatchEvent(evt);
+}''' Result=> Result2
+                    WAIT (WebAutomation.WaitForWebPageContent.WebPageToContainElement BrowserInstance: Browser Control: appmask['Web Page \'h ... app=conciliacao\'']['Span \'CNPJ\'']) FOR 15 
+                    ON ERROR
+                        GOTO Pesquisar
+                    END
+                    /# CNPJ
+#/
+                    WebAutomation.PopulateTextField.PopulateTextFieldUsePhysicalKeyboard BrowserInstance: Browser Control: appmask['Web Page \'h ... app=conciliacao\'']['Input text \'cnpj\''] Text: CpfCnpj Mode: WebAutomation.PopulateTextMode.Replace UnfocusAfterPopulate: True WaitForPageToLoadTimeout: 60
+                ELSE
+                    /# CPF
+
+#/
+                    WAIT (WebAutomation.WaitForWebPageContent.WebPageToContainElement BrowserInstance: Browser Control: appmask['Web Page \'h ... app=conciliacao\'']['Input text \'cpf\' 3'])
+                    WAIT 1
+                    WebAutomation.PopulateTextField.PopulateTextFieldUsePhysicalKeyboard BrowserInstance: Browser Control: appmask['Web Page \'h ... app=conciliacao\'']['Input text \'cpf\' 3'] Text: CpfCnpj Mode: WebAutomation.PopulateTextMode.Replace UnfocusAfterPopulate: True WaitForPageToLoadTimeout: 60
+                END
+                /# Após definido , Clique em pesquisar
+#/
+                WebAutomation.Click.Click BrowserInstance: Browser Control: appmask['Web Page \'h ... app=conciliacao\'']['Div \'Pesquisar\''] ClickType: WebAutomation.ClickType.LeftClick MouseClick: True WaitForPageToLoadTimeout: 60 MousePositionRelativeToElement: WebAutomation.RectangleEdgePoint.MiddleCenter OffsetX: 0 OffsetY: 0
+                WAIT (WebAutomation.WaitForWebPageContent.WebPageToContainText BrowserInstance: Browser Text: $'''Lista de Pessoas''')
+                /# Aguarda aparecer o nome da pessoa para depois clicar
+#/
+                IF (WebAutomation.IfWebPageContains.WebPageContainsElement BrowserInstance: Browser Control: appmask['Web Page \'h ... app=conciliacao\'']['Table data cell  ...  NOME DA PESSOA\'']) THEN
+                    WebAutomation.Click.Click BrowserInstance: Browser Control: appmask['Web Page \'h ... app=conciliacao\'']['Table data cell  ...  NOME DA PESSOA\''] ClickType: WebAutomation.ClickType.LeftClick MouseClick: True WaitForPageToLoadTimeout: 60 MousePositionRelativeToElement: WebAutomation.RectangleEdgePoint.MiddleCenter OffsetX: 0 OffsetY: 0
+                    /# Clica em prosseguir para entrar na página de conciliação dessa pessoa
+#/
+                    WAIT (WebAutomation.WaitForWebPageContent.WebPageToContainElement BrowserInstance: Browser Control: appmask['Web Page \'h ... app=conciliacao\'']['Button \'prosseguir\''])
+                    WebAutomation.Click.Click BrowserInstance: Browser Control: appmask['Web Page \'h ... app=conciliacao\'']['Button \'prosseguir\''] ClickType: WebAutomation.ClickType.LeftClick MouseClick: True WaitForPageToLoadTimeout: 60 MousePositionRelativeToElement: WebAutomation.RectangleEdgePoint.MiddleCenter OffsetX: 0 OffsetY: 0
+                    /# Define a conciliação (SIM/NÃO) dependendo do texto que há na página
+#/
+                    IF (WebAutomation.IfWebPageContains.WebPageContainsText BrowserInstance: Browser Text: $'''Nenhuma dívida passível de negociação cadastrada.''') THEN
+                        SET TemConciliacao TO $'''NAO'''
+                    ELSE
+                        SET TemConciliacao TO $'''SIM'''
+                    END
+                END
+            ELSE
+            END
+        END
+        /# Grava a informação coletada no arquivo conciliacao_portal
+#/
+        File.WriteText File: $'''%PastaBase%\\Automação\\conciliacao_portal.txt''' TextToWrite: $'''%ItemAtual[5]%;%TemConciliacao%''' AppendNewLine: True IfFileExists: File.IfFileExists.Append Encoding: File.FileEncoding.UTF8NoBOM
+    END
+END FUNCTION
+
+# [ControlRepository] removido: seletores capturados das telas do portal (contêm dados de clientes)
+
+Classificar:
+
+
+FUNCTION Classificar GLOBAL
+    # Classifica os processos cruzando capturas_portal.txt + conciliacao_portal.txt e aplica as regras de carteira e esteira -> gera classificar_detalhado.txt
+    System.RunApplication.RunApplicationAndWaitToComplete ApplicationPath: $'''%PastaBase%\\Automação\\classificar.exe''' WindowStyle: System.ProcessWindowStyle.Normal Timeout: 0 ProcessId=> AppProcessId ExitCode=> AppExitCode
+    WebAutomation.CloseWebBrowser BrowserInstance: Browser
+END FUNCTION
+
+
+Outlook:
+
+Outlook.Launch Instance=> OutlookInstance
+Outlook.SendEmailThroughOutlook.SendEmail Instance: OutlookInstance Account: EmailRemetente SendTo: EmailDestinatarios CC: EmailRemetente Subject: $'''Automação - Arquivo para abertura de pastas gerado''' Body: $'''A planilha para abertura de pastas foi tratada e o resultado foi gerado neste caminho da rede: 
+%PastaBase%\\IMPORTACAO_PASTAS_SAIDA.csv''' IsBodyHtml: False IsDraft: False
+WAIT 30
+Outlook.Close Instance: OutlookInstance
+
