@@ -1,0 +1,26 @@
+# Dados reais e arquivos gerados pelo fluxo
+*.csv
+*.xlsx
+*.xls
+capturas_portal.txt
+conciliacao_portal.txt
+classificar_detalhado.txt
+classificar_log.txt
+
+# Pasta de exemplo gerada pelo gerar_exemplos.py
+python/exemplo/
+
+# Build dos executáveis
+build/
+dist/
+*.spec
+*.exe
+
+# Python
+__pycache__/
+.pytest_cache/
+.venv/
+
+# Exportações do PAD com repositório de seletores (contêm dados capturados das telas)
+*_original.txt
+*.zip
