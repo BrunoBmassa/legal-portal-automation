@@ -2,6 +2,10 @@
 
 > **EN:** Power Automate Desktop flow plus Python helpers that prepare the opening of case folders in a bank's legal portal from the daily spreadsheet the client sends.
 
+![Os dois executáveis Python chamados pelo fluxo: preparação do CSV (antes do portal) e classificação final (depois das consultas).](docs/executaveis.png)
+<sub>Os dois executáveis Python chamados pelo fluxo: preparação do CSV (antes do portal) e classificação final (depois das consultas).</sub>
+
+
 Fluxo do **Power Automate Desktop** que prepara a abertura de pastas de processos a partir da planilha diária que o banco cliente envia ao escritório.
 
 Para cada processo da planilha, o robô:
